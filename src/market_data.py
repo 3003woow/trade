@@ -8,10 +8,67 @@ from pykrx import stock
 
 
 KRX_MARKETS = ("KOSPI", "KOSDAQ")
+REQUIRED_OHLCV_TICKER_COLS = {"시가", "고가", "저가", "종가", "거래대금"}
+REQUIRED_CAP_COLS = {"시가총액"}
+REQUIRED_OHLCV_DATE_COLS = {"시가", "고가", "저가", "종가", "거래량", "거래대금", "등락률"}
 
 
 def to_yyyymmdd(target: date | datetime) -> str:
     return target.strftime("%Y%m%d")
+
+
+def _safe_get_market_ohlcv_by_ticker(ymd: str, market: str) -> pd.DataFrame:
+    try:
+        df = stock.get_market_ohlcv_by_ticker(ymd, market=market)
+    except Exception:
+        return pd.DataFrame(columns=sorted(REQUIRED_OHLCV_TICKER_COLS))
+
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame(columns=sorted(REQUIRED_OHLCV_TICKER_COLS))
+    if not REQUIRED_OHLCV_TICKER_COLS.issubset(set(df.columns)):
+        return pd.DataFrame(columns=sorted(REQUIRED_OHLCV_TICKER_COLS))
+    return df
+
+
+def _safe_get_market_cap_by_ticker(ymd: str, market: str) -> pd.DataFrame:
+    try:
+        df = stock.get_market_cap_by_ticker(ymd, market=market)
+    except Exception:
+        return pd.DataFrame(columns=sorted(REQUIRED_CAP_COLS))
+
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame(columns=sorted(REQUIRED_CAP_COLS))
+    if not REQUIRED_CAP_COLS.issubset(set(df.columns)):
+        return pd.DataFrame(columns=sorted(REQUIRED_CAP_COLS))
+    return df
+
+
+def _safe_get_market_ohlcv_by_date(fromdate: str, todate: str, ticker: str) -> pd.DataFrame:
+    try:
+        df = stock.get_market_ohlcv_by_date(fromdate=fromdate, todate=todate, ticker=ticker)
+    except Exception:
+        return pd.DataFrame(columns=sorted(REQUIRED_OHLCV_DATE_COLS))
+
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame(columns=sorted(REQUIRED_OHLCV_DATE_COLS))
+    if not REQUIRED_OHLCV_DATE_COLS.issubset(set(df.columns)):
+        return pd.DataFrame(columns=sorted(REQUIRED_OHLCV_DATE_COLS))
+    return df
+
+
+def _safe_get_market_ticker_list(ymd: str, market: str) -> list[str]:
+    try:
+        tickers = stock.get_market_ticker_list(date=ymd, market=market)
+        return list(tickers)
+    except Exception:
+        return []
+
+
+def _safe_get_ticker_name(ticker: str) -> str:
+    try:
+        return stock.get_market_ticker_name(ticker)
+    except Exception:
+        return ticker
 
 
 def find_latest_trading_date(
@@ -20,7 +77,7 @@ def find_latest_trading_date(
     current = base_date or date.today()
     for offset in range(lookback_days + 1):
         candidate = current - timedelta(days=offset)
-        df = stock.get_market_ohlcv_by_ticker(to_yyyymmdd(candidate), market="ALL")
+        df = _safe_get_market_ohlcv_by_ticker(to_yyyymmdd(candidate), market="ALL")
         if not df.empty:
             return candidate
     raise ValueError("최근 거래일을 찾을 수 없습니다.")
@@ -33,8 +90,8 @@ def get_daily_snapshot(
     frames: list[pd.DataFrame] = []
 
     for market in markets:
-        ohlcv = stock.get_market_ohlcv_by_ticker(ymd, market=market)
-        cap = stock.get_market_cap_by_ticker(ymd, market=market)
+        ohlcv = _safe_get_market_ohlcv_by_ticker(ymd, market=market)
+        cap = _safe_get_market_cap_by_ticker(ymd, market=market)
         if ohlcv.empty or cap.empty:
             continue
 
@@ -50,7 +107,7 @@ def get_daily_snapshot(
             }
         )
         merged["ticker"] = merged.index
-        merged["name"] = [stock.get_market_ticker_name(ticker) for ticker in merged.index]
+        merged["name"] = [_safe_get_ticker_name(ticker) for ticker in merged.index]
         frames.append(merged)
 
     if not frames:
@@ -87,7 +144,7 @@ def get_tickers_listed_before(
     ymd = to_yyyymmdd(old_day)
     tickers: set[str] = set()
     for market in markets:
-        tickers.update(stock.get_market_ticker_list(date=ymd, market=market))
+        tickers.update(_safe_get_market_ticker_list(ymd, market=market))
     return tickers
 
 
@@ -103,8 +160,10 @@ def get_recent_turnover_max(
     for day in pd.date_range(start=start, end=trading_day, freq="D"):
         ymd = day.strftime("%Y%m%d")
         for market in markets:
-            daily = stock.get_market_ohlcv_by_ticker(ymd, market=market)
+            daily = _safe_get_market_ohlcv_by_ticker(ymd, market=market)
             if daily.empty:
+                continue
+            if "거래대금" not in daily.columns:
                 continue
             turnover_series = pd.to_numeric(daily["거래대금"], errors="coerce").fillna(0)
             for ticker, turnover in turnover_series.items():
@@ -116,7 +175,7 @@ def get_recent_turnover_max(
 
 
 def get_ticker_history(ticker: str, start_date: date, end_date: date) -> pd.DataFrame:
-    df = stock.get_market_ohlcv_by_date(
+    df = _safe_get_market_ohlcv_by_date(
         fromdate=to_yyyymmdd(start_date),
         todate=to_yyyymmdd(end_date),
         ticker=ticker,
@@ -160,5 +219,5 @@ def get_ticker_history(ticker: str, start_date: date, end_date: date) -> pd.Data
     ]
     history[numeric_cols] = history[numeric_cols].apply(pd.to_numeric, errors="coerce")
     history["ticker"] = ticker
-    history["name"] = stock.get_market_ticker_name(ticker)
+    history["name"] = _safe_get_ticker_name(ticker)
     return history
