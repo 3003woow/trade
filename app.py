@@ -677,6 +677,7 @@ else:
     st.write("이 앱은 Streamlit 기반 웹앱입니다. 개인용 로컬 환경(같은 네트워크)에서 사용할 수 있습니다.")
 
     st.markdown("### 실행 명령")
+    st.code("./launch_app.command  # 더블클릭 실행 파일", language="bash")
     st.code("./run_web.sh", language="bash")
     st.code("python3 -m streamlit run app.py --server.address 0.0.0.0 --server.port 8501", language="bash")
 

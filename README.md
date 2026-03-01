@@ -23,6 +23,12 @@ pip install -r requirements.txt
 
 ## 2) 실행 (로컬/같은 Wi-Fi)
 
+### 클릭 실행(권장)
+
+`launch_app.command` 파일을 더블클릭하면 앱이 실행되고 브라우저가 자동으로 열립니다.
+
+### 터미널 실행
+
 ```bash
 ./run_web.sh
 ```
@@ -49,6 +55,7 @@ python3 -m streamlit run app.py --server.address 0.0.0.0 --server.port 8501
 
 - 배포 절차: `DEPLOY_STREAMLIT.md`
 - 배포 후 `*.streamlit.app` 고정 링크 사용 가능
+- 이 링크는 브라우저 주소 입력만으로 접속 가능
 
 ## 6) 데이터 백업
 
