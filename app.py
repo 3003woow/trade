@@ -19,7 +19,7 @@ from src.market_data import find_latest_trading_date
 from src.metrics import build_summary, enrich_trades
 from src.rules import evaluate_screened_candidates
 from src.scraper import fetch_broker_reports, fetch_stock_news
-from src.screener import ScreeningConfig, run_screening
+from src.screener import ScreeningConfig, run_screening_with_diagnostics
 
 
 st.set_page_config(page_title="단기 투자 운영 앱 V2", layout="wide")
@@ -75,7 +75,7 @@ def cached_screening(
     max_market_cap: float,
     recent_turnover_threshold: float,
     min_listing_years: int,
-) -> tuple[pd.DataFrame, str]:
+) -> tuple[pd.DataFrame, str, pd.DataFrame, int]:
     trading_day = datetime.strptime(trading_day_str, "%Y-%m-%d").date()
     try:
         resolved_day = find_latest_trading_date(base_date=trading_day)
@@ -90,7 +90,9 @@ def cached_screening(
         recent_turnover_threshold=recent_turnover_threshold,
         min_listing_years=min_listing_years,
     )
-    return run_screening(resolved_day, config), resolved_day.isoformat()
+    filtered_df, diagnostic_df = run_screening_with_diagnostics(resolved_day, config)
+    universe_count = int(diagnostic_df.iloc[0]["통과건수"]) if not diagnostic_df.empty else 0
+    return filtered_df, resolved_day.isoformat(), diagnostic_df, universe_count
 
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -136,6 +138,12 @@ if "screened_df" not in st.session_state:
     st.session_state["screened_df"] = pd.DataFrame()
 if "screened_date" not in st.session_state:
     st.session_state["screened_date"] = None
+if "screening_diag" not in st.session_state:
+    st.session_state["screening_diag"] = pd.DataFrame()
+if "screening_universe_count" not in st.session_state:
+    st.session_state["screening_universe_count"] = 0
+if "screening_executed" not in st.session_state:
+    st.session_state["screening_executed"] = False
 if "rule_eval_df" not in st.session_state:
     st.session_state["rule_eval_df"] = pd.DataFrame()
 
@@ -192,7 +200,7 @@ if menu == "1) 종목 스크리닝":
 
     if submitted:
         with st.spinner("KRX 데이터를 조회하고 조건 필터를 적용 중입니다..."):
-            df, resolved_day = cached_screening(
+            df, resolved_day, diagnostic_df, universe_count = cached_screening(
                 trading_day_str=base_date.isoformat(),
                 min_turnover=float(min_turnover),
                 min_rise_pct=float(min_rise_pct),
@@ -203,17 +211,39 @@ if menu == "1) 종목 스크리닝":
             )
         st.session_state["screened_df"] = df
         st.session_state["screened_date"] = resolved_day
+        st.session_state["screening_diag"] = diagnostic_df
+        st.session_state["screening_universe_count"] = universe_count
+        st.session_state["screening_executed"] = True
         st.session_state["rule_eval_df"] = pd.DataFrame()
 
     screened_df = st.session_state["screened_df"]
+    diagnostic_df = st.session_state["screening_diag"]
+    universe_count = st.session_state["screening_universe_count"]
+    executed = st.session_state["screening_executed"]
     if screened_df.empty:
-        st.info("아직 스크리닝 결과가 없습니다. 조건을 확인한 뒤 실행해주세요.")
+        if not executed:
+            st.info("아직 스크리닝 결과가 없습니다. 조건을 확인한 뒤 실행해주세요.")
+        elif universe_count == 0:
+            st.error(
+                "해당 일자에 조회된 종목 데이터가 없습니다. "
+                "기준일을 최근 거래일로 변경하거나 잠시 후 다시 시도해주세요."
+            )
+        else:
+            st.warning(
+                f"전체 {universe_count}개 종목 중 조건 충족 종목이 0개입니다. "
+                "아래 조건별 통과 건수를 보고 조건을 조정해보세요."
+            )
+            if not diagnostic_df.empty:
+                st.dataframe(diagnostic_df, use_container_width=True, hide_index=True)
     else:
         screen_date = st.session_state["screened_date"]
         st.success(f"{screen_date} 기준으로 {len(screened_df)}개 종목이 조건을 충족했습니다.")
         c1, c2 = st.columns(2)
         c1.metric("조건 충족 종목 수", f"{len(screened_df)}개")
         c2.metric("평균 상승률", f"{screened_df['rise_pct'].mean():.2f}%")
+        if not diagnostic_df.empty:
+            with st.expander("조건별 통과 건수 보기"):
+                st.dataframe(diagnostic_df, use_container_width=True, hide_index=True)
 
         view = screened_df[
             [
